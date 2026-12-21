@@ -1,494 +1,156 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import {
-  ArrowLeft,
-  Calendar,
-  Users,
-  UserPlus,
-  Mail,
-  CornerDownLeft,
-  MousePointer2
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { Compass, Home } from 'lucide-react';
 
-/* ============================================================
-   CELESTIUS 404 — "SIGNAL LOST" DOT-MATRIX CONSOLE
-   A Nothing-OS inspired interactive glyph matrix: the 404 is
-   punched into a live dot grid that reacts to the cursor, gets
-   swept by a scanning beam, ripples on tap, and glitches on a
-   loop. Paired with a terminal trace of the route that failed.
-   ============================================================ */
+// left %, size px, fall duration s, delay s
+const FLAKES = [
+  [10, 3, 4.2, 0], [18, 2, 5.6, 2.1], [26, 2, 5.1, 1.4], [33, 3, 3.6, 3.2], [40, 4, 4.6, 2.6],
+  [48, 2, 3.9, 0.8], [55, 3, 5.4, 3.1], [62, 2, 4.3, 1.9], [70, 4, 5, 0.3], [77, 2, 4.8, 2.2],
+  [84, 3, 4.1, 1.1], [90, 2, 5.3, 3.7],
+];
 
-// 5x7 dot-matrix glyph bitmaps (terminal slashed zero for flavour)
-const GLYPHS = {
-  '4': ['...#.', '..##.', '.#.#.', '#..#.', '#####', '...#.', '...#.'],
-  '0': ['.###.', '#..##', '#.#.#', '#.#.#', '#.#.#', '##..#', '.###.']
-};
+// left %, top %, delay s
+const STARS = [
+  [8, 22, 0], [16, 58, 1.2], [24, 12, 2.1], [78, 16, 0.6], [88, 46, 1.7], [93, 24, 2.6], [6, 78, 0.9], [72, 70, 2.3],
+];
 
-const GLYPH_W = 5;
-const GLYPH_H = 7;
-const GOLD = [255, 204, 0];
-const CYAN = [56, 189, 248];
+const delay = (seconds) => ({ animationDelay: `${seconds}s` });
 
-function DotMatrix404({ reducedMotion = false }) {
-  const canvasRef = useRef(null);
-  const wrapRef = useRef(null);
-  const pointerRef = useRef({ x: -9999, y: -9999, active: false });
-  const ripplesRef = useRef([]);
-  const rafRef = useRef(null);
-
-  const spawnRipple = useCallback((clientX, clientY) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    ripplesRef.current.push({
-      x: clientX - rect.left,
-      y: clientY - rect.top,
-      born: performance.now()
-    });
-    if (ripplesRef.current.length > 6) ripplesRef.current.shift();
-  }, []);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-
-    const ctx = canvas.getContext('2d');
-    let width = 0;
-    let height = 0;
-    let spacing = 16;
-    let cols = 0;
-    let rows = 0;
-    let offsetX = 0;
-    let offsetY = 0;
-    let glyphCol = 0;
-    let glyphRow = 0;
-    let glyphMask = new Set();
-
-    const buildGlyphMask = () => {
-      glyphMask = new Set();
-      const word = '404';
-      const totalW = word.length * GLYPH_W + (word.length - 1);
-      glyphCol = Math.floor((cols - totalW) / 2);
-      glyphRow = Math.floor((rows - GLYPH_H) / 2);
-      word.split('').forEach((char, index) => {
-        const bitmap = GLYPHS[char];
-        if (!bitmap) return;
-        const baseCol = glyphCol + index * (GLYPH_W + 1);
-        bitmap.forEach((line, r) => {
-          line.split('').forEach((cell, c) => {
-            if (cell === '#') glyphMask.add(`${baseCol + c}:${glyphRow + r}`);
-          });
-        });
-      });
-    };
-
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = wrap.clientWidth;
-      height = wrap.clientHeight;
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      // Spacing chosen so the 17x7 glyph block always breathes inside the stage
-      spacing = Math.max(7, Math.min(22, Math.min(width / 23, height / 11)));
-      cols = Math.max(GLYPH_W * 3 + 2, Math.floor(width / spacing));
-      rows = Math.max(GLYPH_H + 2, Math.floor(height / spacing));
-      offsetX = (width - (cols - 1) * spacing) / 2;
-      offsetY = (height - (rows - 1) * spacing) / 2;
-      buildGlyphMask();
-    };
-
-    resize();
-
-    const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
-    if (observer) observer.observe(wrap);
-    else window.addEventListener('resize', resize);
-
-    const rgba = (channels, alpha) =>
-      `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${alpha})`;
-
-    let glitchUntil = 0;
-    let glitchColumn = -1;
-    let nextGlitch = performance.now() + 1800;
-
-    const draw = (now) => {
-      ctx.clearRect(0, 0, width, height);
-
-      const pointer = pointerRef.current;
-      const pointerRadius = spacing * 7;
-
-      // Scanning beam travels left to right on a slow loop
-      const sweepPeriod = 5200;
-      const sweepX = reducedMotion
-        ? -9999
-        : ((now % sweepPeriod) / sweepPeriod) * (width + spacing * 12) - spacing * 6;
-      const sweepWidth = spacing * 2.6;
-
-      // Periodic glyph glitch: one matrix column shears sideways briefly
-      if (!reducedMotion && now > nextGlitch) {
-        glitchUntil = now + 150;
-        glitchColumn = glyphCol + Math.floor(Math.random() * (GLYPH_W * 3 + 2));
-        nextGlitch = now + 1600 + Math.random() * 2400;
-      }
-      const glitching = now < glitchUntil;
-
-      // Retire finished ripples
-      ripplesRef.current = ripplesRef.current.filter((r) => now - r.born < 1100);
-
-      for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-          const isGlyph = glyphMask.has(`${c}:${r}`);
-          let x = offsetX + c * spacing;
-          let y = offsetY + r * spacing;
-
-          let energy = 0;
-
-          // Cursor proximity field
-          if (pointer.active) {
-            const dx = x - pointer.x;
-            const dy = y - pointer.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist < pointerRadius) {
-              energy = Math.max(energy, 1 - dist / pointerRadius);
-            }
-          }
-
-          // Scan beam field
-          const beamDist = Math.abs(x - sweepX);
-          if (beamDist < sweepWidth) {
-            energy = Math.max(energy, (1 - beamDist / sweepWidth) * 0.75);
-          }
-
-          // Tap ripple rings
-          for (const ripple of ripplesRef.current) {
-            const age = (now - ripple.born) / 1100;
-            const ringRadius = age * Math.max(width, height) * 0.75;
-            const dist = Math.hypot(x - ripple.x, y - ripple.y);
-            const band = Math.abs(dist - ringRadius);
-            if (band < spacing * 1.6) {
-              energy = Math.max(
-                energy,
-                (1 - band / (spacing * 1.6)) * (1 - age)
-              );
-            }
-          }
-
-          let channels = GOLD;
-
-          if (glitching && isGlyph && c === glitchColumn) {
-            x += spacing * 0.45;
-            channels = CYAN;
-            energy = Math.max(energy, 0.85);
-          }
-
-          if (isGlyph) {
-            const pulse = reducedMotion
-              ? 0
-              : Math.sin(now / 620 + (c + r) * 0.35) * 0.12;
-            const radius = spacing * 0.3 + energy * spacing * 0.2 + pulse;
-            ctx.beginPath();
-            ctx.arc(x, y, Math.max(1, radius), 0, Math.PI * 2);
-            ctx.fillStyle = rgba(channels, 0.82 + energy * 0.18);
-            ctx.shadowColor = rgba(channels, 0.55 + energy * 0.4);
-            ctx.shadowBlur = 8 + energy * 14;
-            ctx.fill();
-            ctx.shadowBlur = 0;
-
-            if (energy > 0.45) {
-              ctx.beginPath();
-              ctx.arc(x, y, Math.max(0.8, radius * 0.4), 0, Math.PI * 2);
-              ctx.fillStyle = `rgba(255, 255, 255, ${(energy - 0.45) * 1.6})`;
-              ctx.fill();
-            }
-          } else {
-            const radius = spacing * 0.075 + energy * spacing * 0.16;
-            ctx.beginPath();
-            ctx.arc(x, y, Math.max(0.6, radius), 0, Math.PI * 2);
-            ctx.fillStyle =
-              energy > 0.04
-                ? rgba(GOLD, 0.06 + energy * 0.72)
-                : 'rgba(255, 255, 255, 0.055)';
-            ctx.fill();
-          }
-        }
-      }
-
-      rafRef.current = requestAnimationFrame(draw);
-    };
-
-    rafRef.current = requestAnimationFrame(draw);
-
-    const handleMove = (e) => {
-      const rect = canvas.getBoundingClientRect();
-      pointerRef.current = {
-        x: e.clientX - rect.left,
-        y: e.clientY - rect.top,
-        active: true
-      };
-    };
-    const handleLeave = () => {
-      pointerRef.current = { x: -9999, y: -9999, active: false };
-    };
-    const handleTouch = (e) => {
-      const touch = e.touches && e.touches[0];
-      if (!touch) return;
-      const rect = canvas.getBoundingClientRect();
-      pointerRef.current = {
-        x: touch.clientX - rect.left,
-        y: touch.clientY - rect.top,
-        active: true
-      };
-    };
-
-    canvas.addEventListener('mousemove', handleMove);
-    canvas.addEventListener('mouseleave', handleLeave);
-    canvas.addEventListener('touchmove', handleTouch, { passive: true });
-    canvas.addEventListener('touchend', handleLeave);
-
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      if (observer) observer.disconnect();
-      else window.removeEventListener('resize', resize);
-      canvas.removeEventListener('mousemove', handleMove);
-      canvas.removeEventListener('mouseleave', handleLeave);
-      canvas.removeEventListener('touchmove', handleTouch);
-      canvas.removeEventListener('touchend', handleLeave);
-    };
-  }, [reducedMotion]);
-
+function Digit({ at }) {
   return (
-    <div
-      ref={wrapRef}
-      onClick={(e) => spawnRipple(e.clientX, e.clientY)}
-      onTouchStart={(e) => {
-        const touch = e.touches && e.touches[0];
-        if (touch) spawnRipple(touch.clientX, touch.clientY);
-      }}
-      className="relative w-full h-[220px] sm:h-[300px] lg:h-[340px] cursor-crosshair"
-      aria-hidden="true"
+    <span
+      className="nf-drop font-ndot leading-[0.8] text-[9rem] sm:text-[15rem] lg:text-[18rem] text-transparent bg-clip-text bg-gradient-to-b from-white via-[#dbe7f5] to-[#5b6b85] drop-shadow-[0_10px_30px_rgba(219,231,245,0.25)]"
+      style={delay(at)}
     >
-      <canvas ref={canvasRef} className="block w-full h-full" />
-    </div>
+      4
+    </span>
   );
 }
 
-/* --- Terminal trace readout: types out the failed route lookup --- */
-function TraceConsole({ path, reducedMotion = false }) {
-  const lines = [
-    `$ celestius --locate "${path}"`,
-    '> scanning route manifest .......... 0 matches',
-    '! signal lost // the page drifted out of orbit',
-    '> nearest reachable nodes resolved below'
-  ];
+// The "0" of 404: a snow globe with a lost signpost. Click it to shake it.
+function Globe({ festive }) {
+  const [shakes, setShakes] = useState(0);
 
-  const full = lines.join('\n');
-  const [typed, setTyped] = useState(reducedMotion ? full : '');
-
-  useEffect(() => {
-    if (reducedMotion) {
-      setTyped(full);
-      return;
-    }
-    setTyped('');
-    let index = 0;
-    const timer = setInterval(() => {
-      index += 1;
-      setTyped(full.slice(0, index));
-      if (index >= full.length) clearInterval(timer);
-    }, 18);
-    return () => clearInterval(timer);
-  }, [full, reducedMotion]);
-
-  const renderedLines = typed.split('\n');
+  if (!festive) {
+    return (
+      <div className="nf-rise w-32 h-32 sm:w-56 sm:h-56 lg:w-64 lg:h-64 rounded-full border-4 border-[#FFCC00] flex items-center justify-center shadow-[0_0_60px_rgba(255,204,0,0.2)]">
+        <Compass className="nf-spin w-16 h-16 sm:w-28 sm:h-28 text-[#FFCC00]" strokeWidth={1} />
+      </div>
+    );
+  }
 
   return (
-    <div className="w-full rounded-2xl border border-white/10 bg-black/50 backdrop-blur-sm overflow-hidden text-left">
-      {/* Console title bar */}
-      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-white/10 bg-white/[0.02]">
-        <span className="w-2 h-2 rounded-full bg-[#FFCC00]/80" />
-        <span className="w-2 h-2 rounded-full bg-white/20" />
-        <span className="w-2 h-2 rounded-full bg-white/20" />
-        <span className="ml-2 font-mono text-[10px] sm:text-[11px] tracking-[0.2em] text-zinc-500 uppercase">
-          route-trace.log
-        </span>
-      </div>
-
-      {/* Log body */}
-      <div className="px-4 py-3.5 font-mono text-[11px] sm:text-xs leading-relaxed space-y-1 min-h-[104px]">
-        {renderedLines.map((line, i) => (
-          <div
-            key={i}
-            className={
-              line.startsWith('!')
-                ? 'text-[#FFCC00] break-all'
-                : line.startsWith('$')
-                ? 'text-zinc-200 break-all'
-                : 'text-zinc-500 break-all'
-            }
-          >
-            {line}
-            {i === renderedLines.length - 1 && (
-              <span className="inline-block w-[7px] h-[13px] translate-y-[2px] ml-1 bg-[#FFCC00] animate-pulse" />
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export default function NotFound({ setActivePage }) {
-  const [reducedMotion, setReducedMotion] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReducedMotion(query.matches);
-    const onChange = (e) => setReducedMotion(e.matches);
-    query.addEventListener?.('change', onChange);
-    return () => query.removeEventListener?.('change', onChange);
-  }, []);
-
-  const navigate = (page) => {
-    if (typeof setActivePage === 'function') {
-      setActivePage(page);
-    } else {
-      window.location.href = page === 'home' ? '/' : `/${page}`;
-    }
-    window.scrollTo(0, 0);
-  };
-
-  // Keyboard escape hatch: press H (or Enter) to launch back home
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = (e.target && e.target.tagName) || '';
-      // Never hijack typing or an already-focused control (buttons, links, inputs)
-      if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(tag)) return;
-      if (e.target && e.target.isContentEditable) return;
-      if (e.key === 'h' || e.key === 'H' || e.key === 'Enter') {
-        navigate('home');
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  // Sanitised copy of the route the visitor actually asked for
-  const requestedPath = (() => {
-    const raw =
-      typeof window !== 'undefined'
-        ? `${window.location.pathname}${window.location.search}`
-        : '/unknown';
-    const clean = raw.replace(/[\u0000-\u001F<>"'`]/g, '').trim() || '/';
-    return clean.length > 46 ? `${clean.slice(0, 46)}…` : clean;
-  })();
-
-  const destinations = [
-    { id: 'events', label: 'EVENTS', hint: 'Hackathons & showcases', icon: Calendar },
-    { id: 'team', label: 'WE', hint: 'Vision, mission & crew', icon: Users },
-    { id: 'recruitment', label: 'RECRUITMENT', hint: 'Roles & intake tracks', icon: UserPlus },
-    { id: 'contact', label: 'CONTACT', hint: 'Reach the core team', icon: Mail }
-  ];
-
-  return (
-    <div className="relative min-h-[78vh] flex items-center justify-center px-4 sm:px-6 py-16 sm:py-20 select-none overflow-hidden">
-      {/* Ambient gold bloom consistent with Home / Team staging */}
-      <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[32rem] h-[32rem] bg-[#FFCC00]/[0.055] rounded-full blur-3xl pointer-events-none" />
-
-      <div className="relative z-10 w-full max-w-5xl mx-auto">
-
-        {/* Status chip */}
-        <div className="flex justify-center">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/[0.03] border border-white/10 font-mono text-[10px] sm:text-xs text-zinc-400">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#FFCC00] opacity-75" />
-              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#FFCC00]" />
-            </span>
-            <span className="tracking-[0.22em]">STATUS // 404 — NO ROUTE</span>
-          </div>
-        </div>
-
-        {/* Interactive dot-matrix 404 stage */}
-        <DotMatrix404 reducedMotion={reducedMotion} />
-
-        {/* Headline */}
-        <div className="text-center space-y-3 -mt-2">
-          <h1
-            className="font-ndot text-4xl sm:text-6xl lg:text-7xl text-white uppercase tracking-wider leading-none"
-            style={{ fontFamily: "'VT323', monospace" }}
-          >
-            SIGNAL <span className="text-[#FFCC00]">LOST</span>
-          </h1>
-          <p className="text-sm sm:text-base text-zinc-400 leading-relaxed font-sans max-w-xl mx-auto">
-            This page is not on any Celestius orbit. It may have been moved,
-            renamed, or never forged at all — but everything else is still
-            running.
-          </p>
-          <p className="font-mono text-[10px] sm:text-[11px] text-zinc-600 tracking-[0.2em] uppercase inline-flex items-center gap-2">
-            <MousePointer2 className="w-3 h-3" />
-            Move or tap the matrix to disturb the grid
-          </p>
-        </div>
-
-        {/* Trace console + recovery routes */}
-        <div className="mt-9 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-
-          {/* Left: terminal trace */}
-          <div className="lg:col-span-6">
-            <TraceConsole path={requestedPath} reducedMotion={reducedMotion} />
-          </div>
-
-          {/* Right: suggested destinations */}
-          <div className="lg:col-span-6 space-y-3">
-            <p className="font-mono text-[10px] sm:text-[11px] text-zinc-500 tracking-[0.22em] uppercase">
-              // REACHABLE NODES
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {destinations.map(({ id, label, hint, icon: Icon }) => (
-                <button
-                  key={id}
-                  onClick={() => navigate(id)}
-                  className="group flex items-center gap-3 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/10 text-left hover:border-[#FFCC00]/50 hover:bg-[#FFCC00]/[0.06] active:scale-[0.98] transition-all duration-300 cursor-pointer"
-                >
-                  <span className="shrink-0 w-8 h-8 rounded-lg bg-black/50 border border-white/10 flex items-center justify-center text-zinc-400 group-hover:text-[#FFCC00] group-hover:border-[#FFCC00]/40 transition-colors">
-                    <Icon className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block font-mono text-[11px] font-bold tracking-wider text-zinc-200 group-hover:text-white transition-colors">
-                      {label}
-                    </span>
-                    <span className="block text-[10px] sm:text-[11px] text-zinc-500 truncate">
-                      {hint}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Primary recovery action */}
-        <div className="mt-9 flex flex-col sm:flex-row items-center justify-center gap-3">
-          <button
-            onClick={() => navigate('home')}
-            className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-[#FFCC00] text-black font-mono text-xs sm:text-sm font-bold tracking-wide hover:bg-white active:scale-95 transition-all duration-300 shadow-[0_0_24px_rgba(255,204,0,0.22)] cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>BACK TO HOME</span>
-          </button>
-
-          <span className="font-mono text-[10px] sm:text-[11px] text-zinc-600 inline-flex items-center gap-1.5 tracking-wider">
-            <CornerDownLeft className="w-3 h-3" />
-            or press
-            <kbd className="px-1.5 py-0.5 rounded border border-white/15 bg-white/[0.04] text-zinc-400">H</kbd>
+    <div className="nf-rise">
+      <button
+        type="button"
+        onClick={() => setShakes((n) => n + 1)}
+        aria-label="Shake the snow globe"
+        className="nf-float block cursor-pointer"
+      >
+        {/* A new key restarts the shake and the snowfall */}
+        <span key={shakes} className={`flex flex-col items-center ${shakes ? 'nf-shake' : ''}`}>
+          <span className="relative block w-32 h-32 sm:w-56 sm:h-56 lg:w-64 lg:h-64 rounded-full overflow-hidden border-2 border-white/30 bg-gradient-to-b from-[#16244a] via-[#101a33] to-[#0a0f1f] shadow-[0_0_70px_rgba(255,204,0,0.18),0_0_40px_rgba(219,231,245,0.25),inset_0_0_40px_rgba(219,231,245,0.2)]">
+            <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full">
+              <circle cx="72" cy="24" r="10" fill="#FFE9A8" />
+              <circle cx="68" cy="21" r="9" fill="#16244a" />
+              <path d="M0 74 L22 54 L40 70 L62 50 L100 76 V100 H0 Z" fill="#1d2c52" />
+              <path d="M13 78 L24 46 L35 78 Z M72 78 L82 52 L92 78 Z" fill="#14503a" />
+              <path d="M24 46 L28 57 L24 55 L20 57 Z M82 52 L86 62 L82 60 L78 62 Z" fill="#e8f1fb" />
+              <rect x="49" y="42" width="3" height="38" fill="#6b4a32" />
+              <g className="nf-sign">
+                <path d="M34 44 H63 L69 49.5 L63 55 H34 Z" fill="#FFCC00" />
+                <text x="49" y="52.5" textAnchor="middle" fontSize="8" fontWeight="700" fill="#000">???</text>
+                <path d="M68 59 H42 L36 63.5 L42 68 H68 Z" fill="#c69e00" />
+              </g>
+              <path d="M0 78 C20 70 34 82 52 78 C72 72 84 74 100 77 V100 H0 Z" fill="#dbe7f5" />
+            </svg>
+            {FLAKES.map(([left, size, duration, wait]) => (
+              <span
+                key={left}
+                className="nf-flake"
+                style={{ left: `${left}%`, width: size, height: size, animationDuration: `${shakes ? duration / 2 : duration}s`, animationDelay: `-${wait}s` }}
+              />
+            ))}
+            <span className="absolute top-[12%] left-[16%] w-1/4 h-[10%] -rotate-45 rounded-full bg-white/25 blur-[2px]" />
           </span>
-        </div>
+          <span className="relative -mt-3 block w-24 sm:w-40 h-7 sm:h-10 rounded-t-md rounded-b-2xl bg-gradient-to-b from-[#FFE066] via-[#FFCC00] to-[#C69E00]">
+            <span className="absolute inset-x-3 top-1/2 h-px bg-black/30" />
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+}
 
+// Santa's sleigh crossing the sky
+function Sleigh() {
+  return (
+    <svg viewBox="0 0 150 40" className="nf-sleigh absolute top-24 w-36 sm:w-48 text-[#FFCC00]/80" fill="currentColor" aria-hidden="true">
+      <path d="M6 14 C6 28 14 30 24 30 H40 C46 30 48 26 48 20 L38 22 C30 23 26 18 26 12 L18 16 Z M8 35 H44 C50 35 52 31 52 28 L49 28 C49 31 47 33 44 33 H8 Z" />
+      <circle cx="33" cy="12" r="5" />
+      <path d="M29 9 L36 2 L38 10 Z" fill="#d92638" />
+      <path d="M48 22 L78 19 L108 18" stroke="currentColor" strokeWidth="0.8" fill="none" />
+      {[62, 98].map((x) => (
+        <path key={x} d={`M${x} 18 h20 l5 -8 l7 1 l-4 4 l-3 6 l5 9 h-3 l-7 -7 h-13 l-6 8 h-3 l4 -9 Z`} />
+      ))}
+      <circle cx="131" cy="12" r="2" fill="#ff5a4f" />
+    </svg>
+  );
+}
+
+export default function NotFound({ setActivePage, festive }) {
+  const go = (page) => (event) => {
+    event.preventDefault();
+    setActivePage(page);
+  };
+  const title = festive ? 'Lost in the snow' : 'Signal lost';
+
+  return (
+    <div className="relative min-h-screen flex flex-col items-center justify-center px-6 pt-32 pb-20 text-center overflow-hidden">
+      <div className="absolute top-[38%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-[22rem] sm:w-[46rem] h-[22rem] sm:h-[46rem] rounded-full bg-[radial-gradient(circle,rgba(255,204,0,0.13),rgba(64,96,170,0.10)_45%,transparent_70%)] pointer-events-none" />
+      {STARS.map(([left, top, wait]) => (
+        <span key={`${left}-${top}`} className="nf-star" style={{ left: `${left}%`, top: `${top}%`, ...delay(wait) }} />
+      ))}
+      {festive && <Sleigh />}
+
+      <div className="relative flex items-center justify-center gap-2 sm:gap-8 select-none">
+        <span className="sr-only">Error 404</span>
+        <Digit at={0.1} />
+        <Globe festive={festive} />
+        <Digit at={0.25} />
+      </div>
+
+      <h1 aria-label={title} className="relative mt-8 sm:mt-10 font-ndot text-4xl sm:text-6xl tracking-wider text-[#FFCC00] uppercase">
+        {title.split(' ').map((word, w, words) => {
+          const before = words.slice(0, w).join('').length;
+          return (
+            <span key={w} aria-hidden="true" className="inline-block whitespace-nowrap mx-[0.25em]">
+              {[...word].map((letter, i) => (
+                <span key={i} className="nf-letter inline-block" style={delay(0.9 + (before + i) * 0.045)}>
+                  {letter}
+                </span>
+              ))}
+            </span>
+          );
+        })}
+      </h1>
+
+      <p className="nf-up relative mt-4 max-w-md text-sm sm:text-base text-zinc-400 leading-relaxed" style={delay(1.6)}>
+        Even Santa couldn't find this page. It doesn't exist or has moved, so let's get you back to camp.
+      </p>
+      <code className="nf-up relative mt-4 max-w-full truncate px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.03] font-mono text-xs text-zinc-500" style={delay(1.75)}>
+        {window.location.pathname}
+      </code>
+
+      <div className="nf-pop relative mt-8" style={delay(1.9)}>
+        <a
+          href="/"
+          onClick={go('home')}
+          data-snow
+          className="inline-flex items-center gap-2.5 px-8 py-4 rounded-full bg-[#FFCC00] text-black font-mono text-sm font-bold tracking-wide hover:bg-white active:scale-95 transition-all shadow-[0_0_30px_rgba(255,204,0,0.3)]"
+        >
+          <Home className="w-4 h-4" />
+          BACK TO HOME
+        </a>
       </div>
     </div>
   );
