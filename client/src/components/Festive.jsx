@@ -509,7 +509,7 @@ export function SnowScene() {
   return (
     <div aria-hidden="true" className="relative z-10 pointer-events-none select-none -mb-28 h-40">
       <p className="absolute inset-x-0 top-0 text-center font-ndot text-2xl text-slate-200 tracking-widest uppercase">
-        Season's Greetings from Celestius
+        Christmas Greetings from Celestius
       </p>
       {TREES.map(([left, size]) => (
         <svg
